@@ -11,6 +11,7 @@ import {
 } from "recharts";
 import { Card } from "@/components/ui/card";
 
+const MAX_POINTS = 200;
 const Y_TICK_STEP = 200;
 
 const formatDay = (timestamp: number) => {
@@ -50,11 +51,34 @@ const ChartTooltip = ({
 };
 
 const ProgressChart = ({ history }: { history: Training[] }) => {
-  const performances = history.map((training) => training.performance);
-  const yMin =
-    Math.floor((Math.min(...performances) - 1) / Y_TICK_STEP) * Y_TICK_STEP;
-  const yMax =
-    Math.ceil((Math.max(...performances) + 1) / Y_TICK_STEP) * Y_TICK_STEP;
+  // Keep the endpoints and the low/high points of each chronological bucket.
+  // This bounds the SVG while preserving the full score range.
+  const points: Training[] = [];
+  if (history.length > MAX_POINTS) {
+    points.push(history[0]);
+    const bucketSize = Math.ceil((history.length - 2) / ((MAX_POINTS - 2) / 2));
+    for (let start = 1; start < history.length - 1; start += bucketSize) {
+      const end = Math.min(start + bucketSize, history.length - 1);
+      let low = start;
+      let high = start;
+      for (let i = start + 1; i < end; i++) {
+        if (history[i].performance < history[low].performance) low = i;
+        if (history[i].performance >= history[high].performance) high = i;
+      }
+      points.push(history[Math.min(low, high)]);
+      if (low !== high) points.push(history[Math.max(low, high)]);
+    }
+    points.push(history[history.length - 1]);
+  }
+  const data = history.length > MAX_POINTS ? points : history;
+  let min = data[0].performance;
+  let max = min;
+  for (const { performance } of data) {
+    min = Math.min(min, performance);
+    max = Math.max(max, performance);
+  }
+  const yMin = Math.floor((min - 1) / Y_TICK_STEP) * Y_TICK_STEP;
+  const yMax = Math.ceil((max + 1) / Y_TICK_STEP) * Y_TICK_STEP;
   // Let Recharts choose a small set of ticks for unusually wide score ranges.
   const tickCount = (yMax - yMin) / Y_TICK_STEP + 1;
   const yTicks =
@@ -80,7 +104,7 @@ const ProgressChart = ({ history }: { history: Training[] }) => {
     index?: number;
     value?: number | string;
   }) => {
-    if (index !== history.length - 1) {
+    if (index !== data.length - 1) {
       return null;
     }
 
@@ -102,11 +126,15 @@ const ProgressChart = ({ history }: { history: Training[] }) => {
     <Card className="px-6 pb-5 pt-[18px]">
       <h2 className="mb-3.5 font-semibold">
         Performance{" "}
-        <span className="font-normal text-muted-foreground">per session</span>
+        <span className="font-normal text-muted-foreground">
+          {data === history
+            ? "per session"
+            : `sampled from ${history.length} sessions`}
+        </span>
       </h2>
       <ResponsiveContainer width="100%" height={280}>
         <LineChart
-          data={history}
+          data={data}
           margin={{ top: 8, right: 48, left: 0, bottom: 0 }}
         >
           <CartesianGrid vertical={false} stroke="hsl(var(--border))" />

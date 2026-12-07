@@ -1,3 +1,4 @@
+import { useState } from "react";
 import Link from "next/link";
 import { Training } from "@/types/Training";
 import { TrainingProblem } from "@/types/TrainingProblem";
@@ -28,6 +29,7 @@ const Problem = ({
       className="group flex min-h-11 items-center whitespace-nowrap"
       href={problem.url}
       target="_blank"
+      rel="noopener"
     >
       {isSolved ? (
         <Check
@@ -59,6 +61,8 @@ const Problem = ({
   );
 };
 
+const PAGE_SIZE = 25;
+
 const History = ({
   history,
   deleteTraining,
@@ -66,6 +70,10 @@ const History = ({
   history: Training[];
   deleteTraining: (training: Training) => void;
 }) => {
+  const [requestedPage, setPage] = useState(1);
+  const pages = Math.max(1, Math.ceil(history.length / PAGE_SIZE));
+  const page = Math.min(requestedPage, pages);
+  const visible = history.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const onDelete = (training: Training) => {
     if (confirm("Are you sure you want to delete this record?")) {
       deleteTraining(training);
@@ -92,7 +100,7 @@ const History = ({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {history.map((training) => (
+          {visible.map((training) => (
             <TableRow key={training.startTime}>
               <TableCell className="whitespace-nowrap pl-6 text-foreground-soft">
                 {new Date(training.startTime).toLocaleDateString(undefined, {
@@ -126,6 +134,30 @@ const History = ({
           ))}
         </TableBody>
       </Table>
+      {pages > 1 && (
+        <nav
+          aria-label="History pages"
+          className="flex items-center justify-end gap-3 px-6 py-2"
+        >
+          <Button
+            variant="outline"
+            disabled={page === 1}
+            onClick={() => setPage(page - 1)}
+          >
+            Previous
+          </Button>
+          <span>
+            Page {page} of {pages}
+          </span>
+          <Button
+            variant="outline"
+            disabled={page === pages}
+            onClick={() => setPage(page + 1)}
+          >
+            Next
+          </Button>
+        </nav>
+      )}
     </Card>
   );
 };
