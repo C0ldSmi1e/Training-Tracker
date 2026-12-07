@@ -43,11 +43,11 @@ type Party = {
 
 type CodeforcesProblem = {
   contestId: number;
-  problemsetName: string;
+  problemsetName?: string;
   index: string;
   name: string;
   type: string;
-  points: number;
+  points?: number;
   rating: number;
   tags: string[];
 };
