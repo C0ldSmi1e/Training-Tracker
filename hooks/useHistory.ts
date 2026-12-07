@@ -1,27 +1,49 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import useUser from "@/hooks/useUser";
 import { Training } from "@/types/Training";
 import getPerformance from "@/utils/getPerformance";
+import { mergeHistoryImport } from "@/utils/historyImport";
 
 const HISTORY_STORAGE_KEY = "training-tracker-history";
+
+const readPersistedHistory = (): Training[] => {
+  const stored = localStorage.getItem(HISTORY_STORAGE_KEY);
+  const current: unknown = stored ? JSON.parse(stored) : [];
+  if (!Array.isArray(current)) {
+    throw new Error("Stored history is not a list.");
+  }
+  return current;
+};
 
 const useHistory = () => {
   const router = useRouter();
   const { user, isLoading: isUserLoading } = useUser();
   const [history, setHistory] = useState<Training[]>(() => {
     try {
-      const stored = localStorage.getItem(HISTORY_STORAGE_KEY);
-      return stored ? JSON.parse(stored) : [];
+      return readPersistedHistory();
     } catch {
       return [];
     }
   });
 
-  // Always-current history, so writes derive from the latest value (not the
-  // render-time `history`) and persist synchronously — callers rely on the
-  // localStorage write having happened when addTraining returns
-  const historyRef = useRef(history);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (
+        event.storageArea !== localStorage ||
+        (event.key !== null && event.key !== HISTORY_STORAGE_KEY)
+      ) {
+        return;
+      }
+      try {
+        setHistory(readPersistedHistory());
+      } catch {
+        // Preserve the current view if the stored data cannot be read.
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   // Redirect if no user
   useEffect(() => {
@@ -31,7 +53,6 @@ const useHistory = () => {
   }, [user, isUserLoading, router]);
 
   const persistHistory = (newHistory: Training[]) => {
-    historyRef.current = newHistory;
     localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(newHistory));
     setHistory(newHistory);
   };
@@ -41,19 +62,28 @@ const useHistory = () => {
 
     const newTraining = { ...training, performance };
 
-    persistHistory([...historyRef.current, newTraining]);
+    persistHistory([...readPersistedHistory(), newTraining]);
+  };
+
+  const importHistory = (incoming: Training[]) => {
+    // The file is read asynchronously. Use the latest saved history, including
+    // sessions another tab may have added while the file was being read.
+    const result = mergeHistoryImport(readPersistedHistory(), incoming);
+    if (result.added > 0) {
+      persistHistory(result.history);
+    }
+    return { added: result.added, skipped: result.skipped };
   };
 
   const deleteTraining = (training: Training) => {
     persistHistory(
-      historyRef.current.filter((t) => t.startTime !== training.startTime),
+      readPersistedHistory().filter((t) => t.startTime !== training.startTime),
     );
   };
 
   const clearHistory = () => {
-    historyRef.current = [];
-    setHistory([]);
     localStorage.removeItem(HISTORY_STORAGE_KEY);
+    setHistory([]);
   };
 
   return {
@@ -61,6 +91,7 @@ const useHistory = () => {
     isLoading: isUserLoading,
 
     addTraining,
+    importHistory,
     deleteTraining,
     clearHistory,
   };
