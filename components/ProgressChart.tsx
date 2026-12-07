@@ -55,10 +55,12 @@ const ProgressChart = ({ history }: { history: Training[] }) => {
     Math.floor((Math.min(...performances) - 1) / Y_TICK_STEP) * Y_TICK_STEP;
   const yMax =
     Math.ceil((Math.max(...performances) + 1) / Y_TICK_STEP) * Y_TICK_STEP;
-  const yTicks = [];
-  for (let tick = yMin; tick <= yMax; tick += Y_TICK_STEP) {
-    yTicks.push(tick);
-  }
+  // Let Recharts choose a small set of ticks for unusually wide score ranges.
+  const tickCount = (yMax - yMin) / Y_TICK_STEP + 1;
+  const yTicks =
+    tickCount <= 12
+      ? Array.from({ length: tickCount }, (_, i) => yMin + i * Y_TICK_STEP)
+      : undefined;
 
   const axisTick = {
     fill: "hsl(var(--muted-foreground))",
