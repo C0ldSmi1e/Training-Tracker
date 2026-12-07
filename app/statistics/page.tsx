@@ -20,8 +20,19 @@ import {
   parseHistoryImport,
 } from "@/utils/historyImport";
 
+const downloadJson = (json: string, filename: string) => {
+  const url = URL.createObjectURL(
+    new Blob([json], { type: "application/json" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+};
+
 const Statistics = () => {
-  const { history, isLoading, deleteTraining, clearHistory, importHistory } =
+  const { snapshot, isLoading, deleteTraining, clearHistory, importHistory } =
     useHistory();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isImporting, setIsImporting] = useState(false);
@@ -61,15 +72,39 @@ const Statistics = () => {
     }
   };
 
-  const onExportJson = () => {
-    const json = JSON.stringify(history, null, 2);
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "history.json";
-    a.click();
-  };
+  if (snapshot.kind === "unavailable") {
+    return (
+      <Card className="p-6" role="alert">
+        Browser storage is unavailable. Allow access and reload Statistics.
+      </Card>
+    );
+  }
+
+  if (snapshot.kind === "corrupt") {
+    return (
+      <Card className="space-y-3 p-6">
+        <h1 className="text-xl font-semibold">Recover training history</h1>
+        <p role="alert">
+          The saved history could not be read. Download the original data before
+          clearing history or restoring a backup.
+        </p>
+        <div className="flex flex-wrap gap-3">
+          <Button
+            onClick={() => downloadJson(snapshot.raw, "history-recovery.json")}
+          >
+            Download original data
+          </Button>
+          <Button variant="destructive" onClick={onClearHistory}>
+            Clear history
+          </Button>
+        </div>
+        {historyResult && <p role="status">{historyResult.message}</p>}
+      </Card>
+    );
+  }
+  const history = snapshot.history;
+  const onExportJson = () =>
+    downloadJson(JSON.stringify(history, null, 2), "history.json");
 
   const onImportJson = async (event: ChangeEvent<HTMLInputElement>) => {
     const input = event.currentTarget;
