@@ -2,10 +2,6 @@ import type { Training } from "@/types/Training";
 
 export const MAX_HISTORY_IMPORT_BYTES = 10 * 1024 * 1024;
 
-// Far beyond genuine scores, but bounded because the chart builds one tick
-// per 200 points between the minimum and maximum.
-const MAX_ABS_PERFORMANCE = 100_000;
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -62,7 +58,6 @@ const isTraining = (value: unknown): value is Training =>
   isLevel(value.level) &&
   typeof value.performance === "number" &&
   Number.isSafeInteger(value.performance) &&
-  Math.abs(value.performance) <= MAX_ABS_PERFORMANCE &&
   Array.isArray(value.problems) &&
   value.problems.length === 4 &&
   value.problems.every(isProblem);

@@ -1,4 +1,4 @@
-import { Training } from "@/types/Training";
+import type { Training } from "@/types/Training";
 
 const getPerformance = (training: Training) => {
   // The formula below assumes exactly 4 problems (the invariant for every
