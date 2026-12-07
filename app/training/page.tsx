@@ -51,6 +51,7 @@ const Training = () => {
     isLoading,
     refreshProblemStatus,
     finishTraining,
+    finishError,
     generateProblems,
   } = useTraining();
   const { firstInput, secondInput, onFirstInputChange, onSecondInputChange } =
@@ -96,6 +97,11 @@ const Training = () => {
           />
         </div>
       </Card>
+      {finishError && (
+        <p role="alert" className="text-destructive">
+          {finishError}
+        </p>
+      )}
       <Trainer
         isTraining={isTraining}
         training={training}
