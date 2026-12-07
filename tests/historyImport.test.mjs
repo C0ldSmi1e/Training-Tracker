@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { mergeHistoryImport, parseHistoryImport } from "../utils/historyImport.ts";
+import {
+  mergeHistoryImport,
+  parseHistoryImport,
+} from "../utils/historyImport.ts";
 
 const level = JSON.parse(
   readFileSync(new URL("../public/data/level.json", import.meta.url), "utf8"),
