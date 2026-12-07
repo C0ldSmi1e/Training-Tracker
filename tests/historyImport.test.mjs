@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import getPerformance from "../utils/getPerformance.ts";
 import {
+  isReadableHistory,
+  sameSession,
   mergeHistoryImport,
   parseHistoryImport,
 } from "../utils/historyImport.ts";
@@ -102,4 +104,43 @@ test("merges chronologically, keeps the local record and skips repeated imports"
   assert.strictEqual(repeated.history, result.history);
   assert.equal(repeated.added, 0);
   assert.equal(repeated.skipped, 4);
+});
+
+test("projects supported backup fields and preserves the optional problem metadata", () => {
+  const original = session();
+  Object.assign(original.problems[0], { points: 0, problemsetName: "Archive" });
+  const incoming = structuredClone(original);
+  incoming.note = { source: "sample" };
+  incoming.level.extra = "ignored";
+  incoming.problems[0].extra = { memo: "practice" };
+  assert.deepEqual(parseHistoryImport(JSON.stringify([incoming])), [original]);
+});
+
+test("equivalence considers known values and problem order, ignoring unknown keys and key order", () => {
+  const original = session();
+  const saved = structuredClone(original);
+  saved.problems = saved.problems.map((p) =>
+    Object.fromEntries(Object.entries(p).reverse()),
+  );
+  saved.level = {
+    ...Object.fromEntries(Object.entries(saved.level).reverse()),
+    note: "import",
+  };
+  assert.equal(sameSession(original, saved), true);
+  saved.problems[0].points = 0;
+  assert.equal(sameSession(original, saved), false);
+  delete saved.problems[0].points;
+  saved.problems.reverse();
+  assert.equal(sameSession(original, saved), false);
+});
+
+test("rejects a pre-start solve on import but keeps readable historical records", () => {
+  const old = session();
+  old.problems[0].solvedTime = old.startTime - 1000;
+  assert.throws(() => parseHistoryImport(JSON.stringify([old])), /Session 1/);
+  assert.equal(isReadableHistory([old]), true);
+  old.problems[0].solvedTime = old.startTime;
+  assert.deepEqual(parseHistoryImport(JSON.stringify([old])), [old]);
+  assert.equal(isReadableHistory([{ ...old, problems: [null] }]), false);
+  assert.equal(isReadableHistory([{ ...old, level: { level: {} } }]), false);
 });
