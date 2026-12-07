@@ -25,3 +25,14 @@ If you have any ideas or suggestions, please feel free to open an issue or a pul
 1. Clone the repository.
 2. Run `npm install`. You might need to add `--legacy-peer-deps` option to install the dependencies.
 3. Run `npm run dev`.
+
+### Back up and restore training history
+
+In **Statistics**, choose **Export → JSON** to download `history.json`. In the
+other browser, set your Codeforces handle, open **Statistics → Import JSON** and
+select that file (up to 10 MiB). Import adds missing sessions and keeps the saved
+session if the same start time is already present. The backup does not contain
+the current profile, level, active training, or upsolve queue.
+
+To run the import regression tests, use Node.js 22.18+:
+`node --test tests/historyImport.test.mjs`.
