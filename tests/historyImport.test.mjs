@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import getPerformance from "../utils/getPerformance.ts";
 import {
   mergeHistoryImport,
   parseHistoryImport,
@@ -35,6 +36,14 @@ test("round-trips the unwrapped export without changing recorded scores or solve
     training,
   ]);
   assert.deepEqual(parseHistoryImport("[]"), []);
+});
+
+test("restores the actual score of a session finished after a late AC", () => {
+  const training = session();
+  training.problems[3].solvedTime = training.startTime + 22 * 24 * 60 * 60_000;
+  training.performance = getPerformance(training);
+  assert.equal(training.performance, -104400);
+  assert.deepEqual(parseHistoryImport(JSON.stringify([training])), [training]);
 });
 
 test("rejects malformed JSON, unsupported formats and partially invalid imports", () => {
