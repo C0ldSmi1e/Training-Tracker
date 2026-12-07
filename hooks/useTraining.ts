@@ -38,11 +38,10 @@ const useTraining = () => {
       return null;
     }
   });
-  const [isTraining, setIsTraining] = useState(false);
+  const [finishError, setFinishError] = useState<string | null>(null);
+  const [isFinishing, setIsFinishing] = useState(false);
 
-  const timerRef = useRef<NodeJS.Timeout>(undefined);
-  // Guards finishTraining against reentrancy: the timer effect and the
-  // all-solved effect can both call it in the same commit
+  // A manual finish can coincide with the timer before React updates the UI.
   const isFinishingRef = useRef(false);
 
   // Stamp problems with the real solve time (earliest accepted submission).
@@ -117,99 +116,58 @@ const useTraining = () => {
   }, [refreshSolvedProblems, updateProblemStatus]);
 
   const finishTraining = useCallback(async () => {
-    // Only let one invocation proceed — checked and set synchronously so
-    // two calls in the same commit can't both write history / update level
-    if (isFinishingRef.current) {
-      return;
-    }
+    if (!training || isFinishingRef.current) return;
     isFinishingRef.current = true;
-
-    // Immediately set training state to false to prevent any race conditions
-    setIsTraining(false);
-
-    // Clear any existing timer first
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = undefined;
-    }
-
-    // Capture current training value before clearing state
-    const currentTraining = training;
-
-    // Clear in-memory training state immediately, but keep the stored
-    // training in localStorage until the history entry is written so a
-    // failure here can't silently lose the training
-    setProblems([]);
-    setTraining(null);
+    setIsFinishing(true);
 
     try {
-      // Only proceed with history update if there was an active training
-      if (!currentTraining) {
-        localStorage.removeItem(TRAINING_STORAGE_KEY);
-        return;
-      }
-
-      // Discard a corrupted zero-problem training: no history entry,
-      // no level change
-      if (currentTraining.problems.length === 0) {
-        localStorage.removeItem(TRAINING_STORAGE_KEY);
-        return;
-      }
-
-      let historyWritten = false;
-      try {
-        // Refresh the solved list to get the final statuses; on failure fall
-        // back to the last known solved data instead of dropping the training
+      if (training.problems.length > 0) {
         let solvedAtMap = solvedAtByProblemId;
         try {
-          const latestSolvedProblems = await refreshSolvedProblems();
-          if (latestSolvedProblems) {
-            solvedAtMap = toSolvedAtMap(latestSolvedProblems);
-          }
+          const latest = await refreshSolvedProblems();
+          if (latest) solvedAtMap = toSolvedAtMap(latest);
         } catch {
-          // Keep the last known solved data
+          // A failed refresh can still finish using the last known solve times.
         }
-
-        const updatedProblems = applySolvedTimes(
-          currentTraining.problems,
+        const problems = applySolvedTimes(
+          training.problems,
           solvedAtMap,
-          currentTraining.startTime,
+          training.startTime,
         );
-
-        addTraining({ ...currentTraining, problems: updatedProblems });
-        historyWritten = true;
-
-        // The training is safely in history now — drop the stored training
-        localStorage.removeItem(TRAINING_STORAGE_KEY);
-
-        // if solved all problems, user level +1
-        // otherwise, user level -1
-        const delta =
-          updatedProblems.length > 0 &&
-          updatedProblems.every((p) => p.solvedTime)
-            ? 1
-            : -1;
-        updateUserLevel({ delta });
-
-        // Add unsolved problems to upsolved problems list
-        const unsolvedProblems = updatedProblems.filter((p) => !p.solvedTime);
-        addUpsolvedProblems(unsolvedProblems);
-
-        router.push("/statistics");
-      } catch (error) {
-        // Re-persist the training so it isn't lost — but only if the
-        // history entry was never written, otherwise the restored training
-        // would finish again on the next mount and duplicate the entry
-        if (!historyWritten) {
-          localStorage.setItem(
-            TRAINING_STORAGE_KEY,
-            JSON.stringify(currentTraining),
+        const result = await addTraining({ ...training, problems });
+        if (result === "conflict") {
+          setFinishError(
+            "A different session with this start time is already in history. Your active session was kept. Review the saved session in Statistics, then retry.",
           );
+          return;
         }
-        console.error("Failed to finish training:", error);
+
+        if (result === "added") {
+          const delta = problems.every((p) => p.solvedTime) ? 1 : -1;
+          await updateUserLevel({ delta });
+          await addUpsolvedProblems(problems.filter((p) => !p.solvedTime));
+        }
       }
+
+      // Another tab may already have finished this session and started a new one.
+      const stored = localStorage.getItem(TRAINING_STORAGE_KEY);
+      if (
+        stored !== null &&
+        JSON.parse(stored)?.startTime === training.startTime
+      ) {
+        localStorage.removeItem(TRAINING_STORAGE_KEY);
+      }
+      setFinishError(null);
+      setTraining(null);
+      setProblems([]);
+      if (training.problems.length > 0) router.push("/statistics");
+    } catch {
+      setFinishError(
+        "Could not finish this session. Your active session was kept. Check browser storage and retry.",
+      );
     } finally {
       isFinishingRef.current = false;
+      setIsFinishing(false);
     }
   }, [
     training,
@@ -229,55 +187,22 @@ const useTraining = () => {
     }
   }, [user, isUserLoading, router]);
 
-  // Manage training timer and localStorage sync
+  // A failed automatic finish stays pending for an explicit retry.
   useEffect(() => {
-    if (!training) {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = undefined;
-      }
-      return;
-    }
-
-    localStorage.setItem(TRAINING_STORAGE_KEY, JSON.stringify(training));
-    const now = new Date().getTime();
-    const timeLeft = training.endTime - now;
-
-    if (timeLeft <= 0) {
-      finishTraining();
-      return;
-    }
-
-    setIsTraining(now <= training.endTime);
-
-    timerRef.current = setTimeout(() => {
-      finishTraining();
-    }, timeLeft);
-
-    return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = undefined;
-      }
-    };
-  }, [training, finishTraining]);
-
-  useEffect(() => {
-    if (
-      training &&
+    if (!training || finishError || isFinishing) return;
+    const delay =
       training.problems.length > 0 &&
       training.problems.every((p) => p.solvedTime)
-    ) {
-      finishTraining();
-    }
-  }, [training, finishTraining]);
+        ? 0
+        : Math.max(0, training.endTime - Date.now());
+    const timer = setTimeout(finishTraining, delay);
+    return () => clearTimeout(timer);
+  }, [training, finishTraining, finishError, isFinishing]);
 
   useEffect(() => {
-    if (!isTraining || !training || !solvedProblems) {
-      return;
-    }
+    if (!training || isFinishing || finishError || !solvedProblems) return;
     updateProblemStatus();
-  }, [isTraining, training, solvedProblems, updateProblemStatus]);
+  }, [training, isFinishing, finishError, solvedProblems, updateProblemStatus]);
 
   const startTraining = () => {
     if (!user) {
@@ -289,17 +214,20 @@ const useTraining = () => {
 
     const endTime = startTime + parseInt(user.level.time) * 60000;
 
-    setTraining({
+    const session = {
       startTime,
       endTime,
       level: user.level,
       problems,
       performance: 0,
-    });
+    };
+    localStorage.setItem(TRAINING_STORAGE_KEY, JSON.stringify(session));
+    setFinishError(null);
+    setTraining(session);
   };
 
   const stopTraining = () => {
-    setIsTraining(false);
+    setFinishError(null);
     setTraining(null);
     localStorage.removeItem(TRAINING_STORAGE_KEY);
   };
@@ -321,10 +249,11 @@ const useTraining = () => {
 
   return {
     problems,
-    isLoading: isUserLoading || isProblemsLoading,
+    isLoading: isUserLoading || isProblemsLoading || isFinishing,
 
     training,
-    isTraining,
+    isTraining: training !== null,
+    finishError,
     generateProblems,
     startTraining,
     stopTraining,
