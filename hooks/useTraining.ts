@@ -176,7 +176,7 @@ const useTraining = () => {
           currentTraining.startTime,
         );
 
-        addTraining({ ...currentTraining, problems: updatedProblems });
+        await addTraining({ ...currentTraining, problems: updatedProblems });
         historyWritten = true;
 
         // The training is safely in history now — drop the stored training

@@ -9,11 +9,44 @@ const HISTORY_STORAGE_KEY = "training-tracker-history";
 
 const readPersistedHistory = (): Training[] => {
   const stored = localStorage.getItem(HISTORY_STORAGE_KEY);
-  const current: unknown = stored ? JSON.parse(stored) : [];
+  const current: unknown = stored === null ? [] : JSON.parse(stored);
   if (!Array.isArray(current)) {
     throw new Error("Stored history is not a list.");
   }
   return current;
+};
+
+const withHistoryLock = <T>(edit: () => T): Promise<T> => {
+  if (navigator.locks) {
+    return navigator.locks.request(HISTORY_STORAGE_KEY, edit);
+  }
+
+  // Web Locks require a secure context. On HTTP, a readwrite transaction on
+  // one empty store also serializes writers across tabs. Records stay in localStorage.
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("training-tracker-history-lock", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("writers");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const transaction = db.transaction("writers", "readwrite");
+        transaction.onabort = () => reject(transaction.error);
+        const request = transaction.objectStore("writers").getKey(0);
+        request.onsuccess = () => {
+          try {
+            resolve(edit());
+          } catch (error) {
+            reject(error);
+          }
+        };
+      } catch (error) {
+        reject(error);
+      } finally {
+        db.close();
+      }
+    };
+  });
 };
 
 const useHistory = () => {
@@ -57,34 +90,32 @@ const useHistory = () => {
     setHistory(newHistory);
   };
 
-  const addTraining = (training: Training) => {
-    const performance = getPerformance(training);
+  const importHistory = (incoming: Training[]) =>
+    withHistoryLock(() => {
+      const result = mergeHistoryImport(readPersistedHistory(), incoming);
+      if (result.added > 0) {
+        persistHistory(result.history);
+      }
+      return { added: result.added, skipped: result.skipped };
+    });
 
-    const newTraining = { ...training, performance };
+  const addTraining = (training: Training) =>
+    importHistory([{ ...training, performance: getPerformance(training) }]);
 
-    persistHistory([...readPersistedHistory(), newTraining]);
-  };
-
-  const importHistory = (incoming: Training[]) => {
-    // The file is read asynchronously. Use the latest saved history, including
-    // sessions another tab may have added while the file was being read.
-    const result = mergeHistoryImport(readPersistedHistory(), incoming);
-    if (result.added > 0) {
-      persistHistory(result.history);
-    }
-    return { added: result.added, skipped: result.skipped };
-  };
-
-  const deleteTraining = (training: Training) => {
-    persistHistory(
-      readPersistedHistory().filter((t) => t.startTime !== training.startTime),
+  const deleteTraining = (training: Training) =>
+    withHistoryLock(() =>
+      persistHistory(
+        readPersistedHistory().filter(
+          (t) => t.startTime !== training.startTime,
+        ),
+      ),
     );
-  };
 
-  const clearHistory = () => {
-    localStorage.removeItem(HISTORY_STORAGE_KEY);
-    setHistory([]);
-  };
+  const clearHistory = () =>
+    withHistoryLock(() => {
+      localStorage.removeItem(HISTORY_STORAGE_KEY);
+      setHistory([]);
+    });
 
   return {
     history,
