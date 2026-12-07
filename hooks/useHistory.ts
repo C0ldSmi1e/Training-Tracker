@@ -3,17 +3,35 @@ import { useRouter } from "next/navigation";
 import useUser from "@/hooks/useUser";
 import { Training } from "@/types/Training";
 import getPerformance from "@/utils/getPerformance";
-import { mergeHistoryImport } from "@/utils/historyImport";
+import {
+  isReadableHistory,
+  mergeHistoryImport,
+  sameSession,
+} from "@/utils/historyImport";
 
 const HISTORY_STORAGE_KEY = "training-tracker-history";
 
-const readPersistedHistory = (): Training[] => {
-  const stored = localStorage.getItem(HISTORY_STORAGE_KEY);
-  const current: unknown = stored === null ? [] : JSON.parse(stored);
-  if (!Array.isArray(current)) {
-    throw new Error("Stored history is not a list.");
+type Snapshot =
+  | { kind: "ready"; history: Training[] }
+  | { kind: "corrupt"; raw: string }
+  | { kind: "unavailable" };
+
+const emptyHistory: Snapshot = { kind: "ready", history: [] };
+const readSnapshot = (): Snapshot => {
+  let raw: string | null;
+  try {
+    raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+  } catch {
+    return { kind: "unavailable" };
   }
-  return current;
+  if (raw === null) return emptyHistory;
+  try {
+    const data: unknown = JSON.parse(raw);
+    if (isReadableHistory(data)) return { kind: "ready", history: data };
+  } catch {
+    // Preserve the original text so the user can download it before clearing.
+  }
+  return { kind: "corrupt", raw };
 };
 
 const withHistoryLock = <T>(edit: () => T): Promise<T> => {
@@ -52,13 +70,14 @@ const withHistoryLock = <T>(edit: () => T): Promise<T> => {
 const useHistory = () => {
   const router = useRouter();
   const { user, isLoading: isUserLoading } = useUser();
-  const [history, setHistory] = useState<Training[]>(() => {
-    try {
-      return readPersistedHistory();
-    } catch {
-      return [];
-    }
-  });
+  const [snapshot, setSnapshot] = useState<Snapshot>(readSnapshot);
+
+  const readPersistedHistory = () => {
+    const current = readSnapshot();
+    if (current.kind === "ready") return current.history;
+    setSnapshot(current);
+    throw new Error("Stored history cannot be read.");
+  };
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
@@ -68,11 +87,7 @@ const useHistory = () => {
       ) {
         return;
       }
-      try {
-        setHistory(readPersistedHistory());
-      } catch {
-        // Preserve the current view if the stored data cannot be read.
-      }
+      setSnapshot(readSnapshot());
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -87,7 +102,7 @@ const useHistory = () => {
 
   const persistHistory = (newHistory: Training[]) => {
     localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(newHistory));
-    setHistory(newHistory);
+    setSnapshot({ kind: "ready", history: newHistory });
   };
 
   const importHistory = (incoming: Training[]) =>
@@ -100,7 +115,20 @@ const useHistory = () => {
     });
 
   const addTraining = (training: Training) =>
-    importHistory([{ ...training, performance: getPerformance(training) }]);
+    withHistoryLock(() => {
+      const current = readPersistedHistory();
+      const finished = { ...training, performance: getPerformance(training) };
+      const matches = current.filter(
+        (saved) => saved.startTime === training.startTime,
+      );
+      if (matches.length > 0) {
+        return matches.every((saved) => sameSession(saved, finished))
+          ? ("equivalent" as const)
+          : ("conflict" as const);
+      }
+      persistHistory(mergeHistoryImport(current, [finished]).history);
+      return "added" as const;
+    });
 
   const deleteTraining = (training: Training) =>
     withHistoryLock(() =>
@@ -113,12 +141,23 @@ const useHistory = () => {
 
   const clearHistory = () =>
     withHistoryLock(() => {
+      const current = readSnapshot();
+      if (
+        current.kind === "unavailable" ||
+        current.kind !== snapshot.kind ||
+        (current.kind === "corrupt" &&
+          snapshot.kind === "corrupt" &&
+          current.raw !== snapshot.raw)
+      ) {
+        setSnapshot(current);
+        throw new Error("History changed. Review it before clearing.");
+      }
       localStorage.removeItem(HISTORY_STORAGE_KEY);
-      setHistory([]);
+      setSnapshot(emptyHistory);
     });
 
   return {
-    history,
+    snapshot,
     isLoading: isUserLoading,
 
     addTraining,
