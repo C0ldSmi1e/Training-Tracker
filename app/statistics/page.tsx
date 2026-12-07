@@ -1,6 +1,7 @@
 "use client";
 
 import { type ChangeEvent, useRef, useState } from "react";
+import type { Training } from "@/types/Training";
 import useHistory from "@/hooks/useHistory";
 import Loader from "@/components/Loader";
 import History from "@/components/History";
@@ -24,7 +25,7 @@ const Statistics = () => {
     useHistory();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isImporting, setIsImporting] = useState(false);
-  const [importResult, setImportResult] = useState<{
+  const [historyResult, setHistoryResult] = useState<{
     message: string;
     error: boolean;
   } | null>(null);
@@ -33,13 +34,30 @@ const Statistics = () => {
     return <Loader />;
   }
 
-  const onClearHistory = () => {
+  const onClearHistory = async () => {
     if (
       confirm(
         "Are you sure to clear the history? This action cannot be undone.",
       )
     ) {
-      clearHistory();
+      try {
+        await clearHistory();
+        setHistoryResult(null);
+      } catch {
+        setHistoryResult({ message: "Could not clear history.", error: true });
+      }
+    }
+  };
+
+  const onDeleteTraining = async (training: Training) => {
+    try {
+      await deleteTraining(training);
+      setHistoryResult(null);
+    } catch {
+      setHistoryResult({
+        message: "Could not delete the session.",
+        error: true,
+      });
     }
   };
 
@@ -59,9 +77,9 @@ const Statistics = () => {
     input.value = "";
     if (!file) return;
 
-    setImportResult(null);
+    setHistoryResult(null);
     if (file.size > MAX_HISTORY_IMPORT_BYTES) {
-      setImportResult({
+      setHistoryResult({
         message: "Choose a JSON file up to 10 MiB.",
         error: true,
       });
@@ -77,18 +95,18 @@ const Statistics = () => {
         throw new Error("Could not read the selected file.");
       }
       const sessions = parseHistoryImport(text);
-      let result: ReturnType<typeof importHistory>;
+      let result: Awaited<ReturnType<typeof importHistory>>;
       try {
-        result = importHistory(sessions);
+        result = await importHistory(sessions);
       } catch {
         throw new Error("Could not save the imported history in this browser.");
       }
-      setImportResult({
+      setHistoryResult({
         message: `Imported ${result.added} ${result.added === 1 ? "session" : "sessions"}. Skipped ${result.skipped} ${result.skipped === 1 ? "duplicate" : "duplicates"}.`,
         error: false,
       });
     } catch (error) {
-      setImportResult({
+      setHistoryResult({
         message:
           error instanceof Error ? error.message : "Could not import history.",
         error: true,
@@ -146,21 +164,21 @@ const Statistics = () => {
           </Button>
         </div>
       </div>
-      <div role="status" className={importResult ? "text-sm" : "sr-only"}>
-        {importResult && (
+      <div role="status" className={historyResult ? "text-sm" : "sr-only"}>
+        {historyResult && (
           <span
             className={
-              importResult.error ? "text-destructive" : "text-muted-foreground"
+              historyResult.error ? "text-destructive" : "text-muted-foreground"
             }
           >
-            {importResult.message}
+            {historyResult.message}
           </span>
         )}
       </div>
       {history && history.length > 0 ? (
         <>
           <ProgressChart history={history} />
-          <History history={history} deleteTraining={deleteTraining} />
+          <History history={history} deleteTraining={onDeleteTraining} />
         </>
       ) : (
         <Card className="px-6 py-12 text-center text-muted-foreground">
